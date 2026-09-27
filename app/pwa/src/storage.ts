@@ -6,12 +6,20 @@
 import type { CardState } from "../../vocab-core/src/scheduler.ts";
 
 const DB_NAME = "eitango";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const STORE_CARDS = "cards";
 const STORE_META = "meta";
 const STORE_LOG = "log";
 const STORE_PROGRESS = "progress";
+/**
+ * APIキーなど、外に出してはいけない値の置き場。
+ *
+ * `meta` に混ぜないのは `exportBackup()` が `meta` を丸ごと書き出すため。
+ * バックアップJSONは機種を移るときに人に渡したりクラウドに置いたりするので、
+ * そこにキーが載ると漏れる。このストアはバックアップの対象外にしてある。
+ */
+const STORE_SECRETS = "secrets";
 
 /**
  * 解答1回の記録。
@@ -68,6 +76,11 @@ export interface AppMeta {
    * 書き取りが済むまで次の問題へ進まない。
    */
   retypeOnWrong: boolean;
+  /**
+   * 不正解のとき、AI（TypeSafe Jev）に「訳として認めてよいか」を聞き直すか。
+   * キーが登録されていないと、この値が true でも何も起こらない。
+   */
+  aiJudge: boolean;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -89,6 +102,9 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_PROGRESS)) {
         db.createObjectStore(STORE_PROGRESS, { keyPath: "wordId" });
+      }
+      if (!db.objectStoreNames.contains(STORE_SECRETS)) {
+        db.createObjectStore(STORE_SECRETS);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -229,6 +245,24 @@ export async function loadMeta(): Promise<AppMeta | null> {
 
 export async function saveMeta(meta: AppMeta): Promise<void> {
   await tx(STORE_META, "readwrite", (s) => s.put(meta, "app"));
+}
+
+// --- 秘密の値 ---
+
+const KEY_TYPESAFE = "typesafeApiKey";
+
+export async function loadApiKey(): Promise<string> {
+  const value = await tx<string | undefined>(STORE_SECRETS, "readonly", (s) =>
+    s.get(KEY_TYPESAFE),
+  );
+  return value ?? "";
+}
+
+/** 空文字を渡すと消す。 */
+export async function saveApiKey(key: string): Promise<void> {
+  // put と delete は返す型が違うので、三項演算子にまとめると型が合わない。
+  if (key) await tx(STORE_SECRETS, "readwrite", (s) => s.put(key, KEY_TYPESAFE));
+  else await tx(STORE_SECRETS, "readwrite", (s) => s.delete(KEY_TYPESAFE));
 }
 
 // --- 解答ログ ---

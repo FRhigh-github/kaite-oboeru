@@ -7,7 +7,8 @@
 // 出題中の問題は App が保持している（app.current）。描画のたびに次の語を
 // 引くと、学習タブを押し直しただけで問題が変わってしまうため。
 
-import { judge } from "../../vocab-core/src/normalizer.ts";
+import { judge, type Judgement } from "../../vocab-core/src/normalizer.ts";
+import { reviewWrongAnswer } from "./ai-judge.ts";
 import { gradeFrom, isNew, review, type CardState } from "../../vocab-core/src/scheduler.ts";
 import {
   activeCards,
@@ -162,15 +163,36 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
     const trimmed = value.trim();
     keyboard?.destroy();
     keyboard = null;
-    question.phase = {
-      kind: "judged",
-      judgement: trimmed ? judge(trimmed, word.answers, word.near) : "wrong",
-      input: trimmed,
-      elapsedMs: performance.now() - question.shownAt,
-    };
+    const elapsedMs = performance.now() - question.shownAt;
+    const local = trimmed ? judge(trimmed, word.answers, word.near) : "wrong";
+
+    // 不正解だけ、AI に意味で見直してもらう。
+    // 許容解のリストに無い同義語（anybody に「だれでも」など）を拾うため。
+    // 答えを空で出した「わからん」は見直す余地がないので対象にしない。
+    if (local === "wrong" && trimmed && app.meta.aiJudge && app.apiKey) {
+      question.phase = { kind: "checking", input: trimmed, elapsedMs };
+      draw();
+      void reviewWrongAnswer(app.apiKey, {
+        word: word.word,
+        pos: word.pos,
+        answers: word.answers,
+        input: trimmed,
+      }).then((revised) => {
+        // 待っているあいだにタブを移られたり次の語へ進んでいたら捨てる。
+        if (question.phase.kind !== "checking") return;
+        settle(revised ?? local, trimmed, elapsedMs);
+      });
+      return;
+    }
+    settle(local, trimmed, elapsedMs);
+  }
+
+  /** 判定を確定させて、結果画面へ進む。 */
+  function settle(judgement: Judgement, input: string, elapsedMs: number): void {
+    question.phase = { kind: "judged", judgement, input, elapsedMs };
     // 不正解がはっきりしていて書き取りをする設定なら、「つぎへ」を挟まない。
     // 押しても同じ画面のまま書き取りに変わるだけで、1タップ増えるだけになる。
-    if (question.phase.judgement === "wrong" && app.meta.retypeOnWrong) {
+    if (judgement === "wrong" && app.meta.retypeOnWrong) {
       void finish(false);
       return;
     }
@@ -232,6 +254,22 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
         <div class="keyboard-slot"></div>`;
 
       mountKeyboard(question.draft, (v) => (question.draft = v), submit);
+    } else if (question.phase.kind === "checking") {
+      // AI の見直しを待っている数百ミリ秒。
+      // 問題文をそのまま残して打った文字だけ見せる。ここで不正解を先に
+      // 出してしまうと、正解に変わったときに目の前でひっくり返って見える。
+      container.innerHTML = `
+        ${partBar}${notice}
+        <div class="question">
+          <div class="word-row">
+            <span class="word">${escapeHtml(word.word)}</span>
+          </div>
+          <div class="pos">${POS_LABEL[word.pos] ?? word.pos}</div>
+        </div>
+        <div class="answer-display">
+          <span class="answer-text">${escapeHtml(question.phase.input)}</span>
+        </div>
+        <div class="checking" aria-live="polite">採点中…</div>`;
     } else {
       // 判定結果。書き取り中も同じ画面のまま、下だけキーボードに差し替える。
       // 別画面に送ると解説が消えてしまい、何を写しているのか分からなくなる。

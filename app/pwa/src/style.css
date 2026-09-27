@@ -1199,3 +1199,44 @@ button.secondary.danger {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+
+/* AI の見直しを待っているあいだ。問題文はそのまま残してここだけ差し替える。 */
+.study .checking {
+  margin-top: auto;
+  padding: 18px 0;
+  text-align: center;
+  font-size: 15px;
+  color: #6b5844;
+  opacity: .8;
+  animation: checking-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes checking-pulse {
+  50% { opacity: .35; }
+}
+
+/* 設定の APIキー入力。 */
+.key-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.key-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #c8b69c;
+  border-radius: 6px;
+  background: #fffdf7;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.key-row .icon-btn {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 0 14px;
+  font-size: 14px;
+}

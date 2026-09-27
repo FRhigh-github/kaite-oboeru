@@ -12,6 +12,7 @@ import {
   importBackup,
   persistState,
   requestPersist,
+  saveApiKey,
   saveMeta,
   type Backup,
   type PersistState,
@@ -72,6 +73,28 @@ export async function renderSettings(
                ${app.meta.retypeOnWrong ? "checked" : ""} />
       </label>
       <p class="note">正しい答えを見ながら打ち直します。打てたら自動で次に進みます。</p>
+
+      <label class="toggle-row">
+        <span>AI に意味で見直してもらう</span>
+        <input type="checkbox" data-role="ai-judge"
+               ${app.meta.aiJudge ? "checked" : ""} />
+      </label>
+      <p class="note">
+        許容解のリストに無い言い方（anybody に「だれでも」など）でも、
+        意味が合っていれば正解にします。不正解のときだけ問い合わせます。
+        ${app.apiKey ? "" : "<strong>使うにはキーの登録が必要です。</strong>"}
+      </p>
+
+      <div class="key-row">
+        <input type="password" data-role="api-key" inputmode="text"
+               autocomplete="off" spellcheck="false"
+               placeholder="TypeSafe の APIキー"
+               value="${escapeHtml(app.apiKey)}" />
+        <button class="icon-btn" data-action="save-key">保存</button>
+      </div>
+      <p class="note" data-role="key-status">
+        キーは この端末の中だけに保存します。バックアップには含まれません。
+      </p>
     </div>
 
     <div class="card">
@@ -151,6 +174,23 @@ export async function renderSettings(
     .addEventListener("change", async (e) => {
       app.meta = { ...app.meta, retypeOnWrong: (e.target as HTMLInputElement).checked };
       await saveMeta(app.meta);
+    });
+
+  root.querySelector<HTMLInputElement>('[data-role="ai-judge"]')!
+    .addEventListener("change", async (e) => {
+      app.meta = { ...app.meta, aiJudge: (e.target as HTMLInputElement).checked };
+      await saveMeta(app.meta);
+    });
+
+  // APIキー。打っている途中で保存すると中途半端な値が残るので、押したときだけ。
+  const keyField = root.querySelector<HTMLInputElement>('[data-role="api-key"]')!;
+  const keyStatus = root.querySelector<HTMLElement>('[data-role="key-status"]')!;
+  root.querySelector<HTMLElement>('[data-action="save-key"]')!
+    .addEventListener("click", async () => {
+      const key = keyField.value.trim();
+      await saveApiKey(key);
+      app.apiKey = key;
+      keyStatus.textContent = key ? "保存しました。" : "キーを消しました。";
     });
 
   root.querySelector<HTMLInputElement>('[data-role="speech"]')!

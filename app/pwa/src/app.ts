@@ -14,6 +14,7 @@ import {
 } from "../../vocab-core/src/scheduler.ts";
 import {
   dayIndex,
+  loadApiKey,
   loadCards,
   loadMeta,
   loadProgress,
@@ -130,6 +131,13 @@ export function isCleared(app: App, wordId: number): boolean {
 
 export type StudyPhase =
   | { kind: "asking" }
+  /**
+   * ローカル判定が不正解を出したので、AI に見直しを頼んでいる最中。
+   *
+   * 結果が出る前に不正解の画面を出してしまうと、あとで正解に変わったときに
+   * 判定が目の前でひっくり返って見える。数百ミリ秒なので待たせて確定させる。
+   */
+  | { kind: "checking"; input: string; elapsedMs: number }
   | { kind: "judged"; judgement: Judgement; input: string; elapsedMs: number }
   /**
    * 模範解答の書き取り。まちがえた語だけ、記録を残したあとに通る。
@@ -188,7 +196,21 @@ export interface App {
    * 一度はじめたら、そのあとは学習画面のまま（いつも通り）。
    */
   homeOpen: boolean;
+  /**
+   * TypeSafe の APIキー。無ければ空文字で、AI の見直しは起こらない。
+   *
+   * メモリ上にだけ置く。保存先は `secrets` ストアで、`meta` には入れない
+   * （`meta` はバックアップJSONに丸ごと書き出されるので、混ぜると漏れる）。
+   */
+  apiKey: string;
 }
+
+/**
+ * `npm run dev` のときだけ .env.local の JEV_KEY が入る。
+ * 本番ビルドでは vite が空文字に置き換えるので、配布物に鍵は載らない。
+ */
+declare const __DEV_JEV_KEY__: string;
+const DEV_JEV_KEY: string = typeof __DEV_JEV_KEY__ === "string" ? __DEV_JEV_KEY__ : "";
 
 function randomSeed(): number {
   // 出題順がユーザーごとに変わるようにする。
@@ -220,6 +242,8 @@ export async function boot(baseUrl: string): Promise<App> {
       askedCount: 0,
       toggleInput: true,
       retypeOnWrong: true,
+      // キーを登録するまで動かないので、既定で入れておいて構わない。
+      aiJudge: true,
     };
     await saveMeta(meta);
   }
@@ -231,7 +255,8 @@ export async function boot(baseUrl: string): Promise<App> {
     typeof meta.lastBackupDay !== "number" ||
     typeof meta.askedCount !== "number" ||
     typeof meta.toggleInput !== "boolean" ||
-    typeof meta.retypeOnWrong !== "boolean"
+    typeof meta.retypeOnWrong !== "boolean" ||
+    typeof meta.aiJudge !== "boolean"
   ) {
     meta = {
       ...meta,
@@ -242,6 +267,7 @@ export async function boot(baseUrl: string): Promise<App> {
       askedCount: typeof meta.askedCount === "number" ? meta.askedCount : 0,
       toggleInput: typeof meta.toggleInput === "boolean" ? meta.toggleInput : true,
       retypeOnWrong: typeof meta.retypeOnWrong === "boolean" ? meta.retypeOnWrong : true,
+      aiJudge: typeof meta.aiJudge === "boolean" ? meta.aiJudge : true,
     };
     await saveMeta(meta);
   }
@@ -280,6 +306,9 @@ export async function boot(baseUrl: string): Promise<App> {
     partPickerOpen: false,
     homeOpen: true,
     current: null,
+    // 開発中は .env.local の JEV_KEY を使えるようにしてある。
+    // 本番ビルドでは空文字に置き換わる（vite.config.ts 参照）。
+    apiKey: (await loadApiKey()) || DEV_JEV_KEY,
   };
   return app;
 }

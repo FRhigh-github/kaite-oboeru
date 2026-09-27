@@ -70,6 +70,7 @@ app/pwa/                     アプリ本体 (PWA)
   src/app.ts                 状態の組み立て
   src/home.ts                ホーム画面（起動して最初に出る）
   src/study.ts               出題画面
+  src/ai-judge.ts            不正解のときだけ AI に見直してもらう
   src/kana-keyboard.ts       ひらがな専用キーボード
   src/storage.ts             IndexedDB 永続化
 app/VocabKit/                Swift 版（macOS が無いため未使用）
