@@ -11,8 +11,11 @@ JMdict は語義ごとに misc / field タグを持つので、
 from __future__ import annotations
 
 import json
+import re
 import sys
+import unicodedata
 from collections import Counter
+from difflib import SequenceMatcher
 
 from config import (
     BUILD,
@@ -27,7 +30,7 @@ from config import (
     TODO_PATH,
 )
 from normalizer import normalize
-from step3_extract_glosses import candidate_score
+from step3_extract_glosses import _is_katakana_only, candidate_score
 
 # JMdict の品詞タグ → アプリで使う品詞。上から順に判定する。
 POS_MAP = [
@@ -77,6 +80,42 @@ def rank_key(c: dict, word: str):
     return (candidate_score(c, word), not c["exact"], len(c["reading"]))
 
 
+# かな → 子音。英語の綴りと音の骨組みを比べるためだけに使う。
+_KANA_CONSONANT = {
+    **dict.fromkeys("かきくけこ", "k"), **dict.fromkeys("がぎぐげご", "g"),
+    **dict.fromkeys("さしすせそ", "s"), **dict.fromkeys("ざじずぜぞぢづ", "s"),
+    **dict.fromkeys("たちつてと", "t"), **dict.fromkeys("だでど", "d"),
+    **dict.fromkeys("なにぬねのん", "n"), **dict.fromkeys("はひふへほ", "h"),
+    **dict.fromkeys("ばびぶべぼゔ", "b"), **dict.fromkeys("ぱぴぷぺぽ", "p"),
+    **dict.fromkeys("まみむめも", "m"), **dict.fromkeys("らりるれろ", "r"),
+}
+_SPELL = [("tion", "sn"), ("sion", "sn"), ("ph", "h"), ("th", "s"), ("sh", "s"),
+          ("ch", "t"), ("ck", "k"), ("gh", ""), ("x", "ks"), ("l", "r"),
+          ("v", "b"), ("f", "h"), ("q", "k"), ("j", "s"), ("z", "s"),
+          (r"c(?=[eiy])", "s"), ("c", "k"), (r"g(?=[eiy])", "s")]
+
+
+def is_transliteration(display: str, reading: str, word: str) -> bool:
+    """tonight →「トゥナイト」のように、英語をそのままカナ読みした語か.
+
+    意味を知らなくても答えられるので、正解にも準正解にもしない。
+    objective →「ゴール」のような、別の語の外来語は意味が分かっているので残す。
+    """
+    # ＭＡＤ や ＳＴＥＭ のような英字のままの見出しは、訳になっていない。
+    if unicodedata.normalize("NFKC", display).isascii():
+        return True
+    # 「ネグる」「リラックスする」も、語幹はカナ読み。
+    if not _is_katakana_only(re.sub("[ぁ-ん]+$", "", display)):
+        return False
+    kana = "".join(_KANA_CONSONANT.get(ch, "") for ch in reading)
+    spell = word
+    for pat, rep in _SPELL:
+        spell = re.sub(pat, rep, spell)
+    spell = re.sub(r"[aeiouwy]", "", spell)
+    spell = re.sub(r"(.)\1+", r"\1", spell)
+    return SequenceMatcher(None, kana, spell).ratio() >= 0.6
+
+
 # (専門分野を許すか, 口語を許すか, 慣用表現を許すか) を段階的に緩める
 RELAXATION = [
     (False, False, False),
@@ -119,6 +158,12 @@ def main() -> int:
         if not cands:
             no_candidates.append(word)
             continue
+
+        # カナ読みを外す。cup →「カップ」のように、それしか訳が無い語では残す。
+        meaningful = [c for c in cands
+                      if not is_transliteration(c["display"], c["reading"], word)]
+        if select(meaningful, word):
+            cands = meaningful
 
         picked = select(cands, word)
         if not picked:
@@ -174,11 +219,16 @@ def main() -> int:
             if not ov.get("answers"):
                 continue  # 未記入のテンプレートは無視
             base = refined.get(word, {})
+            # ルールで選んだ訳は確度が低いので、捨てずに準正解へ回す。
+            # まったくの誤訳なら near を [] と書いて消す。
+            ok = {normalize(a) for a in ov["answers"]}
+            rest = [r for r in base.get("answers", []) + base.get("near", [])
+                    if normalize(r) not in ok][:MAX_NEAR]
             refined[word] = {
                 "meaning": ov.get("meaning") or base.get("meaning") or ov["answers"][0],
                 "reading": ov.get("reading") or ov["answers"][0],
                 "answers": ov["answers"],
-                "near": ov.get("near") or base.get("near", []),
+                "near": ov.get("near", rest),
                 "pos": ov.get("pos") or base.get("pos", "noun"),
                 "difficulty": ov.get("difficulty") or difficulty_of.get(word, 3),
             }

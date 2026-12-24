@@ -1,6 +1,6 @@
 # 英単語 — 書いて覚える
 
-選択肢式ではなく**入力で答えさせる**英単語アプリ。大学受験レベル 1,883 語。
+選択肢式ではなく**入力で答えさせる**英単語アプリ。大学受験レベル 1,884 語。
 
 **公開URL: https://frhigh-github.github.io/kaite-oboeru/**
 
@@ -13,7 +13,8 @@ iPhone の Safari で開き、共有ボタンから「ホーム画面に追加�
   使わないので OS の IME を通らず、漢字変換が構造的に起こりえない
   （フリック入力とトグル入力の両方に対応）
 - **順番で覚えられない** — 出題を毎回抽選するので、同じ並びが二度と再現されない
-- **忘れかけた頃に戻ってくる** — まちがえた語は45問後、あたった語は90問後
+- **まちがえた語はすぐ戻ってくる** — 4〜8問後に出し直し、あたるたびに間隔を
+  広げる。クリアした語も、忘れかけた頃に復習として混ざる
 - **まちがえたら書き取って締める** — 解説の下でそのまま模範解答を打ち直す。
   打てるまで次へ進まない（設定で切れる）
 - **判定の最終権限はユーザー** — 「惜しい」は自己申告で決めさせ、
@@ -34,12 +35,12 @@ npm run dev
 ## テスト
 
 ```bash
-cd pipeline && py test_normalizer.py && py test_scheduler.py
-cd app/vocab-core && npm run verify
+cd pipeline && py test_normalizer.py && py test_scheduler.py && py test_export.py
+cd app/vocab-core && npm test
 ```
 
 判定と出題のロジックは **参照実装が Python**、そこから TypeScript へ移植し、
-差分テスト **32,225 件**で一致を担保しています。
+差分テスト **約3万件**で一致を担保しています。
 **`normalizer` か `scheduler` を触ったら必ず通してください。**
 
 ## ドキュメント
@@ -64,13 +65,13 @@ pipeline/
 app/vocab-core/              UI 非依存の TypeScript ロジック層
   src/normalizer.ts          判定エンジン
   src/scheduler.ts           FSRS + 重み付き抽選
+  src/session.ts             次に出す語と間隔のルール
   src/rng.ts                 決定的乱数 (SplitMix64)
   src/verify.ts              Python 実装との差分テスト
 app/pwa/                     アプリ本体 (PWA)
   src/app.ts                 状態の組み立て
   src/home.ts                ホーム画面（起動して最初に出る）
   src/study.ts               出題画面
-  src/ai-judge.ts            不正解のときだけ AI に見直してもらう
   src/kana-keyboard.ts       ひらがな専用キーボード
   src/storage.ts             IndexedDB 永続化
 app/VocabKit/                Swift 版（macOS が無いため未使用）

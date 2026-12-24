@@ -38,7 +38,11 @@ jobs:
       # ロジック層が Python 参照実装と一致することを確認してからデプロイする
       - name: Verify logic against reference implementation
         working-directory: app/vocab-core
-        run: node src/verify.ts
+        run: npm test
+
+      - name: Test the data pipeline
+        working-directory: pipeline
+        run: python3 test_normalizer.py && python3 test_scheduler.py && python3 test_export.py
 
       - name: Build
         working-directory: app/pwa

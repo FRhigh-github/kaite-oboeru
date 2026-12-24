@@ -8,33 +8,44 @@
 // 引くと、学習タブを押し直しただけで問題が変わってしまうため。
 
 import { judge, type Judgement } from "../../vocab-core/src/normalizer.ts";
-import { reviewWrongAnswer } from "./ai-judge.ts";
-import { gradeFrom, isNew, review, type CardState } from "../../vocab-core/src/scheduler.ts";
+import { gradeFrom, isNew, review } from "../../vocab-core/src/scheduler.ts";
+import { applyAnswer, CLEAR_STREAK, pickNext } from "../../vocab-core/src/session.ts";
 import {
-  activeCards,
   isCleared,
   streakOf,
-  CLEAR_STREAK,
-  dueAtOf,
-  GAP_CORRECT,
-  GAP_WRONG,
   POS_LABEL,
-  STREAK_WEIGHT,
-  WORKING_SET,
   wrongStreakOf,
   type App,
 } from "./app.ts";
 import { backupDue, saveBackup } from "./backup.ts";
 import { KanaKeyboard } from "./kana-keyboard.ts";
 import { speak } from "./speech.ts";
-import { appendLog, saveCard, saveMeta, saveProgress } from "./storage.ts";
+import { saveAnswers } from "./storage.ts";
 
 /** これより速く正解したら「即答」とみなす。 */
 const QUICK_ANSWER_MS = 4000;
 
+/** 保存の順番待ち。重ねて走らせると、同じ解答がログに2回入る。 */
+let saving: Promise<void> = Promise.resolve();
+
+function flush(app: App): Promise<void> {
+  saving = saving
+    .then(async () => {
+      const batch = [...app.unsaved];
+      if (batch.length === 0) return;
+      await saveAnswers(app.meta, batch);
+      app.unsaved = app.unsaved.slice(batch.length);
+      app.saveFailed = false;
+    })
+    .catch((e) => {
+      app.saveFailed = true;
+      console.error("解答を保存できませんでした", e);
+    });
+  return saving;
+}
+
 export function renderStudy(app: App, root: HTMLElement, rerender: () => void): void {
   const currentPart = app.meta.selectedGroups[0] ?? 1;
-  const pool = activeCards(app);
 
   // --- パート表示バー ---------------------------------------------------
   // 学習画面から直接パートを選び直せるようにする。
@@ -58,7 +69,11 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
   // 端末の初期化やアプリの削除では、端末内のデータはどうやっても消える。
   // 使い始めてしばらくたったときと、そのあと月に一度だけ声をかける。
   const notice =
-    backupDue(app) && !app.backupNoticeClosed
+    app.saveFailed
+      ? `<div class="notice" role="alert">
+           <span>${app.unsaved.length}問ぶんを保存できていません。次の解答でもう一度保存します</span>
+         </div>`
+      : backupDue(app) && !app.backupNoticeClosed
       ? `<div class="notice">
            <span>学習データを保存しておきませんか</span>
            <span class="notice-actions">
@@ -85,38 +100,16 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
 
   // --- 出題中の問題を用意する ---------------------------------------------
   //
-  // 出題は「解いた問題数」で決める。日付は見ない。
-  //   ・クリア済み（3回連続正解）の語は出さない
-  //   ・まちがえた語は GAP_WRONG 問後、あたった語は GAP_CORRECT 問後に戻す
-  //   ・出す予定が来た語のうち、最も待たせている語から出す（同着なら抽選）
-  const clearedIds = new Set<number>();
-  let inProgress = 0;
-  let dueNow = 0;
-  for (const [id, card] of pool) {
-    if (isCleared(app, id)) clearedIds.add(id);
-    else if (!isNew(card)) {
-      inProgress++;
-      if (dueAtOf(app, id) <= app.meta.askedCount) dueNow++;
-    }
-  }
-
-  // 新しい語を入れるか。
-  //
-  // 出す予定が来た語が1つも無いときだけ入れる。
-  // ここで予定前の語を繰り上げて出すと、間隔の決まりが崩れて
-  // 「さっき出た語がまた出る」ことになる。空いた枠は初見で埋める。
-  const introduceNew = inProgress < WORKING_SET && dueNow === 0;
-
+  // 何を出すかは session.ts が決める。
   if (app.current === null) {
-    const nextId = app.scheduler.nextWord(pool, app.today, app.meta.introducedToday, {
-      ignoreDue: true,
-      exclude: clearedIds,
-      weightOf: (state: CardState) =>
-        STREAK_WEIGHT[Math.min(streakOf(app, state.wordId), STREAK_WEIGHT.length - 1)],
-      // 予定の早い語から出す。予定より遅れている語が複数あっても、
-      // いちばん長く待たせている語が先。
-      preferOrder: (state: CardState) => dueAtOf(app, state.wordId),
-      introduceNew,
+    const selected = new Set(app.meta.selectedGroups);
+    const nextId = pickNext({
+      scheduler: app.scheduler,
+      cards: app.cards,
+      progress: app.progress,
+      inPart: (id) => selected.size === 0 || selected.has(app.words.get(id)!.group),
+      asked: app.meta.askedCount,
+      today: app.today,
     });
     if (nextId === null) {
       root.innerHTML = `
@@ -147,10 +140,8 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
   container.className = "study";
   root.replaceChildren(container);
 
-  /** この語の連続正解数。 */
-  const streak = streakOf(app, question.wordId);
-  /** この語で連続してまちがえている回数。 */
-  const wrongStreak = wrongStreakOf(app, question.wordId);
+  /** クリア済みの語が、日をあけて戻ってきたもの。 */
+  const isReview = isCleared(app, question.wordId);
 
   /**
    * 解答する。
@@ -166,37 +157,11 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
     const elapsedMs = performance.now() - question.shownAt;
     const local = trimmed ? judge(trimmed, word.answers, word.near) : "wrong";
 
-    // 不正解だけ、AI に意味で見直してもらう。
-    // 許容解のリストに無い同義語（anybody に「だれでも」など）を拾うため。
-    // 答えを空で出した「わからん」は見直す余地がないので対象にしない。
-    if (local === "wrong" && trimmed && app.meta.aiJudge && app.apiKey) {
-      question.phase = { kind: "checking", input: trimmed, elapsedMs };
-      draw();
-      void reviewWrongAnswer(app.apiKey, {
-        word: word.word,
-        pos: word.pos,
-        answers: word.answers,
-        input: trimmed,
-      }).then((revised) => {
-        // 待っているあいだにタブを移られたり次の語へ進んでいたら捨てる。
-        if (question.phase.kind !== "checking") return;
-        settle(revised ?? local, trimmed, elapsedMs);
-      });
-      return;
-    }
-    settle(local, trimmed, elapsedMs);
-  }
-
-  /** 判定を確定させて、結果画面へ進む。 */
-  function settle(judgement: Judgement, input: string, elapsedMs: number): void {
-    question.phase = { kind: "judged", judgement, input, elapsedMs };
-    // 不正解がはっきりしていて書き取りをする設定なら、「つぎへ」を挟まない。
-    // 押しても同じ画面のまま書き取りに変わるだけで、1タップ増えるだけになる。
-    if (judgement === "wrong" && app.meta.retypeOnWrong) {
-      void finish(false);
-      return;
-    }
-    draw();
+    question.phase = { kind: "judged", judgement: local, input: trimmed, elapsedMs };
+    // 「惜しい」は本人の申告を待つ。ほかはもう決まっているので、ここで記録する。
+    // 「つぎへ」を待つと、結果を見て閉じた最後の1問が残らない。
+    if (local === "unsure") draw();
+    else record(local === "correct");
   }
 
   /**
@@ -241,7 +206,13 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
       container.innerHTML = `
         ${partBar}${notice}
         <div class="question">
-          ${firstTime ? '<span class="badge">はじめて</span>' : streakMarks(streak, false, wrongStreak)}
+          ${
+            firstTime
+              ? '<span class="badge">はじめて</span>'
+              : isReview
+                ? '<span class="badge">ふくしゅう</span>'
+                : streakMarks(streakOf(app, question.wordId), false, wrongStreakOf(app, question.wordId))
+          }
           <div class="word-row">
             <span class="word">${escapeHtml(word.word)}</span>
             <button class="speak-btn" data-speak aria-label="発音を聞く">🔊</button>
@@ -254,22 +225,6 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
         <div class="keyboard-slot"></div>`;
 
       mountKeyboard(question.draft, (v) => (question.draft = v), submit);
-    } else if (question.phase.kind === "checking") {
-      // AI の見直しを待っている数百ミリ秒。
-      // 問題文をそのまま残して打った文字だけ見せる。ここで不正解を先に
-      // 出してしまうと、正解に変わったときに目の前でひっくり返って見える。
-      container.innerHTML = `
-        ${partBar}${notice}
-        <div class="question">
-          <div class="word-row">
-            <span class="word">${escapeHtml(word.word)}</span>
-          </div>
-          <div class="pos">${POS_LABEL[word.pos] ?? word.pos}</div>
-        </div>
-        <div class="answer-display">
-          <span class="answer-text">${escapeHtml(question.phase.input)}</span>
-        </div>
-        <div class="checking" aria-live="polite">採点中…</div>`;
     } else {
       // 判定結果。書き取り中も同じ画面のまま、下だけキーボードに差し替える。
       // 別画面に送ると解説が消えてしまい、何を写しているのか分からなくなる。
@@ -289,15 +244,16 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
         <div class="result ${judgement}${retyping ? " retyping" : ""}">
           <div class="verdict-row">
             <span class="verdict">${verdict}</span>
-            ${streakPreview(
-              judgement,
-              streak,
-              // 記録はそのつど読み直す。画面の先頭で控えた値だと、同じ描画の中で
-              // 書き終えた場合（不正解→そのまま書き取り）に古いままになる。
-              // 書き取りに入った時点では記録は済んでいるのでそのまま出し、
-              // 判定を出しただけの段階では、これから足される1回ぶんを見越す。
-              wrongStreakOf(app, question.wordId) + (retyping ? 0 : 1),
-            )}
+            ${
+              // 「惜しい」は、このあとの自己申告で決まるので何も出さない。
+              judgement === "unsure" && !retyping
+                ? ""
+                : streakMarks(
+                    streakOf(app, question.wordId),
+                    judgement === "correct",
+                    wrongStreakOf(app, question.wordId),
+                  )
+            }
           </div>
           <div class="word-row">
             <span class="result-word">${escapeHtml(word.word)}</span>
@@ -362,12 +318,12 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
         );
       } else if (judgement === "unsure") {
         for (const btn of container.querySelectorAll<HTMLButtonElement>("[data-self]")) {
-          btn.addEventListener("click", () => void finish(btn.dataset.self === "yes"));
+          btn.addEventListener("click", () => record(btn.dataset.self === "yes"));
         }
       } else {
         container
           .querySelector<HTMLButtonElement>("[data-next]")!
-          .addEventListener("click", () => void finish(judgement === "correct"));
+          .addEventListener("click", advance);
       }
     }
 
@@ -393,14 +349,13 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
   }
 
   /**
-   * 1問ぶんの記録を残して、次の画面へ進む。
+   * 1問ぶんの記録を残して、画面を進める。
    *
-   * **画面を先に進めてから保存する。** 保存を待ってから描き直していたときは、
-   * IndexedDB への書き込み4回ぶんのあいだ、キーボードだけ消えた解答画面が
-   * そのまま出ていて、画面が一瞬ちらついて見えた。
-   * 記録はメモリ上の状態を先に更新するので、書き込みの完了を待つ必要はない。
+   * **画面を先に進めてから保存する。** 保存を待ってから描き直すと、
+   * キーボードだけ消えた解答画面が一瞬ちらついて見える。
+   * 保存に失敗したぶんは app.unsaved に残り、次の解答と一緒に書き直す。
    */
-  async function finish(accepted: boolean): Promise<void> {
+  function record(accepted: boolean): void {
     if (question.phase.kind !== "judged") return;
     const { judgement, input, elapsedMs } = question.phase;
 
@@ -408,58 +363,43 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
       selfReportedCorrect: accepted,
       answeredQuickly: elapsedMs < QUICK_ANSWER_MS,
     });
-
     const updated = review(card, grade, app.today);
     app.cards.set(question.wordId, updated);
     app.answeredThisSession++;
 
     // 出題間隔は「解いた問題数」で数える。この1問ぶんを進めてから予定を書く。
     const asked = app.meta.askedCount + 1;
-    app.meta = {
-      ...app.meta,
-      askedCount: asked,
-      introducedToday: app.meta.introducedToday + (firstTime ? 1 : 0),
-    };
-
-    // 連続正解数の更新。まちがえたら 0 に戻す。
-    // FSRS のカード状態も引き続き更新している（出題間隔の材料として残す）が、
-    // クリア判定はこちらのカウンタだけを見る。
-    const before = app.progress.get(question.wordId);
-    const next = {
-      wordId: question.wordId,
-      streak: accepted ? (before?.streak ?? 0) + 1 : 0,
-      misses: (before?.misses ?? 0) + (accepted ? 0 : 1),
-      wrongStreak: accepted ? 0 : (before?.wrongStreak ?? 0) + 1,
-      // まちがえた語は早く、あたった語は遅く戻す
-      dueAt: asked + (accepted ? GAP_CORRECT : GAP_WRONG),
-    };
+    app.meta = { ...app.meta, askedCount: asked };
+    const next = applyAnswer(app.progress.get(question.wordId), question.wordId, accepted, asked);
     app.progress.set(question.wordId, next);
 
-    // ここまでで画面に出す材料はそろっている。先に描き替える。
-    //
+    app.unsaved.push({
+      card: updated,
+      progress: next,
+      // 判定とユーザーの最終判断が食い違ったケースが、訳語改善の材料になる。
+      log: {
+        wordId: question.wordId,
+        day: app.today,
+        at: new Date().toISOString(),
+        input,
+        judgement,
+        accepted,
+        grade,
+        elapsedMs: Math.round(elapsedMs),
+      },
+    });
+    void flush(app);
+
     // まちがえた語は、模範解答を1度書いてから次へ進む（設定で切れる）。
     // 見ただけで進むより、手を動かしたほうが形が残る。
     if (!accepted && app.meta.retypeOnWrong) {
       question.phase = { kind: "retype", judgement, input, typed: "", missed: false };
       draw();
-    } else {
+    } else if (judgement === "unsure") {
       advance();
+    } else {
+      draw();
     }
-
-    await saveMeta(app.meta);
-    await saveProgress(next);
-    await saveCard(updated);
-    // 判定とユーザーの最終判断が食い違ったケースが、訳語改善の材料になる。
-    await appendLog({
-      wordId: question.wordId,
-      day: app.today,
-      at: new Date().toISOString(),
-      input,
-      judgement,
-      accepted,
-      grade,
-      elapsedMs: Math.round(elapsedMs),
-    });
   }
 
   draw();
@@ -494,16 +434,6 @@ function streakMarks(streak: number, justFilled = false, wrongStreak = 0): strin
       ? `<em class="streak-miss">${wrongStreak}回連続でミス</em>`
       : `<b>${left === 0 ? "クリア！" : `あと${left}回`}</b>`;
   return `<span class="streak">${marks}${text}</span>`;
-}
-
-/**
- * 判定後に、クリアまであと何回かを見せる。
- * 「惜しい」はこのあとの自己申告で結果が決まるので何も出さない。
- */
-function streakPreview(judgement: string, streak: number, wrongStreak: number): string {
-  if (judgement === "unsure") return "";
-  if (judgement !== "correct") return streakMarks(0, false, wrongStreak);
-  return streakMarks(streak + 1, true);
 }
 
 /**

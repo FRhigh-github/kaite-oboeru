@@ -126,13 +126,15 @@ export function judge(
     if (answerKeys.has(key)) return "correct";
   }
 
-  // 段4: 編集距離によるタイプミス許容
+  // 段4: 編集距離によるタイプミス許容。
+  // 「ふあんてい」と「あんてい」のように、1文字違いで意味が逆になる語があるので、
+  // ○ にはせず本人に確かめてもらう。
   for (const user of userKeys) {
     const userChars = Array.from(user);
     for (const answer of answerKeys) {
       const answerChars = Array.from(answer);
       if (editDistance(userChars, answerChars) <= distanceThreshold(answerChars.length)) {
-        return "correct";
+        return "unsure";
       }
     }
   }

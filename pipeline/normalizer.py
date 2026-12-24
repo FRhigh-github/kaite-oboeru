@@ -157,11 +157,13 @@ def judge(user_input: str, answers: list[str],
     if user_keys & answer_keys:
         return "correct"
 
-    # 段4: 編集距離によるタイプミス許容
+    # 段4: 編集距離によるタイプミス許容。
+    # 「ふあんてい」と「あんてい」のように、1文字違いで意味が逆になる語があるので、
+    # ○ にはせず本人に確かめてもらう。
     for u in user_keys:
         for a in answer_keys:
             if edit_distance(u, a) <= distance_threshold(a):
-                return "correct"
+                return "unsure"
 
     # 部分一致は「惜しい」扱いにしてユーザーに委ねる。
     # 漢字は1文字でも意味を持つので許容するが、かな1文字（「る」など）は

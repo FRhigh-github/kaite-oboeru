@@ -12,16 +12,17 @@ import {
   type CardState,
   type SchedulerWord,
 } from "../../vocab-core/src/scheduler.ts";
+import { CLEAR_STREAK, type WordProgress } from "../../vocab-core/src/session.ts";
 import {
   dayIndex,
-  loadApiKey,
+  clearSecrets,
   loadCards,
   loadMeta,
   loadProgress,
   localDateString,
   saveMeta,
   type AppMeta,
-  type WordProgress,
+  type AnswerRecord,
 } from "./storage.ts";
 
 export interface Word {
@@ -64,50 +65,10 @@ export const POS_LABEL: Record<string, string> = {
 };
 
 /**
- * この回数だけ連続で正解したらクリア。
- *
- * 日付や想起率ではなく「連続正解」を達成条件にしている。
- * 経過日数で判定すると、解答直後は必ず想起率 1.0 になるので
- * 間違えた語まで「覚えた」に数えられてしまううえ、
- * 何をすれば進むのかがユーザーから見えない。
- */
-export const CLEAR_STREAK = 3;
-
-/**
- * 出題の重み（連続正解数ごと）。
- * 同じくらい「そろそろ出す頃」の語が並んだときの選び分けに使う。
- */
-export const STREAK_WEIGHT = [4, 1.5, 0.6];
-
-/**
- * まちがえた語を、次に出すまで空ける問題数。
- *
- * 短すぎると直前の記憶で答えられてしまい、長すぎると忘れきってしまう。
- */
-export const GAP_WRONG = 45;
-
-/**
- * あたった語を、次に出すまで空ける問題数。
- *
- * まちがえた語より倍の間隔を置き、思い出す手間がかかる状態で再会させる。
- */
-export const GAP_CORRECT = 90;
-
-/**
  * 一度出た語を、次に出すまで最低限空ける問題数。
- *
- * ふだんの間隔は GAP_WRONG / GAP_CORRECT で決まる。これはその予定を守れない
- * （抱えている語が足りない）ときに、それでも守る下限。
+ * ふだんの間隔は session.ts の GAPS で決まる。これは語が足りないときの下限。
  */
-export const COOLDOWN = 16;
-
-/**
- * 同時に抱える未クリアの語数の上限。
- *
- * GAP_CORRECT より多く持つ必要がある。抱えている語がそれ以下だと
- * 予定より早く一周してしまい、間隔の決まりのほうが破られてしまう。
- */
-export const WORKING_SET = GAP_CORRECT + 4;
+const COOLDOWN = 3;
 
 /** その語の連続正解数。 */
 export function streakOf(app: App, wordId: number): number {
@@ -119,11 +80,6 @@ export function wrongStreakOf(app: App, wordId: number): number {
   return app.progress.get(wordId)?.wrongStreak ?? 0;
 }
 
-/** その語を次に出してよくなる時点（askedCount の値）。未解答なら 0。 */
-export function dueAtOf(app: App, wordId: number): number {
-  return app.progress.get(wordId)?.dueAt ?? 0;
-}
-
 /** クリア済み（CLEAR_STREAK 回連続で正解した）か。 */
 export function isCleared(app: App, wordId: number): boolean {
   return streakOf(app, wordId) >= CLEAR_STREAK;
@@ -131,13 +87,6 @@ export function isCleared(app: App, wordId: number): boolean {
 
 export type StudyPhase =
   | { kind: "asking" }
-  /**
-   * ローカル判定が不正解を出したので、AI に見直しを頼んでいる最中。
-   *
-   * 結果が出る前に不正解の画面を出してしまうと、あとで正解に変わったときに
-   * 判定が目の前でひっくり返って見える。数百ミリ秒なので待たせて確定させる。
-   */
-  | { kind: "checking"; input: string; elapsedMs: number }
   | { kind: "judged"; judgement: Judgement; input: string; elapsedMs: number }
   /**
    * 模範解答の書き取り。まちがえた語だけ、記録を残したあとに通る。
@@ -196,21 +145,11 @@ export interface App {
    * 一度はじめたら、そのあとは学習画面のまま（いつも通り）。
    */
   homeOpen: boolean;
-  /**
-   * TypeSafe の APIキー。無ければ空文字で、AI の見直しは起こらない。
-   *
-   * メモリ上にだけ置く。保存先は `secrets` ストアで、`meta` には入れない
-   * （`meta` はバックアップJSONに丸ごと書き出されるので、混ぜると漏れる）。
-   */
-  apiKey: string;
+  /** まだ保存できていない解答。次の保存でまとめて書き直す。 */
+  unsaved: AnswerRecord[];
+  /** 直前の保存が失敗したか。画面で知らせる。 */
+  saveFailed: boolean;
 }
-
-/**
- * `npm run dev` のときだけ .env.local の JEV_KEY が入る。
- * 本番ビルドでは vite が空文字に置き換えるので、配布物に鍵は載らない。
- */
-declare const __DEV_JEV_KEY__: string;
-const DEV_JEV_KEY: string = typeof __DEV_JEV_KEY__ === "string" ? __DEV_JEV_KEY__ : "";
 
 function randomSeed(): number {
   // 出題順がユーザーごとに変わるようにする。
@@ -231,8 +170,6 @@ export async function boot(baseUrl: string): Promise<App> {
     meta = {
       dayZero: todayStr,
       seed: randomSeed(),
-      lastIntroDay: -1,
-      introducedToday: 0,
       createdAt: new Date().toISOString(),
       // 最初はパート1だけ。学習画面から切り替えられる。
       selectedGroups: [1],
@@ -242,8 +179,6 @@ export async function boot(baseUrl: string): Promise<App> {
       askedCount: 0,
       toggleInput: true,
       retypeOnWrong: true,
-      // キーを登録するまで動かないので、既定で入れておいて構わない。
-      aiJudge: true,
     };
     await saveMeta(meta);
   }
@@ -255,8 +190,7 @@ export async function boot(baseUrl: string): Promise<App> {
     typeof meta.lastBackupDay !== "number" ||
     typeof meta.askedCount !== "number" ||
     typeof meta.toggleInput !== "boolean" ||
-    typeof meta.retypeOnWrong !== "boolean" ||
-    typeof meta.aiJudge !== "boolean"
+    typeof meta.retypeOnWrong !== "boolean"
   ) {
     meta = {
       ...meta,
@@ -267,18 +201,13 @@ export async function boot(baseUrl: string): Promise<App> {
       askedCount: typeof meta.askedCount === "number" ? meta.askedCount : 0,
       toggleInput: typeof meta.toggleInput === "boolean" ? meta.toggleInput : true,
       retypeOnWrong: typeof meta.retypeOnWrong === "boolean" ? meta.retypeOnWrong : true,
-      aiJudge: typeof meta.aiJudge === "boolean" ? meta.aiJudge : true,
     };
     await saveMeta(meta);
   }
 
   const today = dayIndex(meta.dayZero);
 
-  // 日付が変わったら新規投入のカウンタをリセットする
-  if (meta.lastIntroDay !== today) {
-    meta = { ...meta, lastIntroDay: today, introducedToday: 0 };
-    await saveMeta(meta);
-  }
+  await clearSecrets();
 
   const stored = await loadCards();
   const cards = new Map<number, CardState>();
@@ -306,9 +235,8 @@ export async function boot(baseUrl: string): Promise<App> {
     partPickerOpen: false,
     homeOpen: true,
     current: null,
-    // 開発中は .env.local の JEV_KEY を使えるようにしてある。
-    // 本番ビルドでは空文字に置き換わる（vite.config.ts 参照）。
-    apiKey: (await loadApiKey()) || DEV_JEV_KEY,
+    unsaved: [],
+    saveFailed: false,
   };
   return app;
 }
@@ -343,22 +271,10 @@ export function buildScheduler(
     reading: w.reading,
     difficulty: Math.floor(i / ORDER_BUCKET),
   }));
-  // 同じ語がすぐ出てこないよう、既定より長く間隔を空ける。
+  // まちがえた語を早めに戻すので、既定より短くする。
   // （既定値は Python 参照実装と揃える必要があるので、ここで上書きする）
   return new Scheduler(schedulerWords, meta.seed, {
     ...DEFAULT_SCHEDULER_CONFIG,
     cooldownWindow: COOLDOWN,
   });
-}
-
-/** 選択中のグループに属するカードだけを返す。 */
-export function activeCards(app: App): Map<number, CardState> {
-  const selected = new Set(app.meta.selectedGroups);
-  if (selected.size === 0) return app.cards;
-  const out = new Map<number, CardState>();
-  for (const [id, card] of app.cards) {
-    const w = app.words.get(id);
-    if (w && selected.has(w.group)) out.set(id, card);
-  }
-  return out;
 }

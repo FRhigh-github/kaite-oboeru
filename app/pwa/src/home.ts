@@ -19,7 +19,7 @@ export function renderHome(app: App, root: HTMLElement, rerender: () => void): v
   let allCleared = 0;
   let learning = 0;
   // レベル（基礎・標準・上級）ごとの進み具合。全体の数字だけだと、
-  // 1,883語のうち何十語という表示になって、進んでいる感じがしない。
+  // 1,884語のうち何十語という表示になって、進んでいる感じがしない。
   const byTier = new Map<string, { total: number; cleared: number }>();
   for (const w of app.vocabulary.words) {
     const cleared = isCleared(app, w.id);

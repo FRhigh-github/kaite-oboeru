@@ -19,6 +19,7 @@
     // verify.ts は Node 専用の検証 CLI なのでここには含めない。
     "../vocab-core/src/normalizer.ts",
     "../vocab-core/src/scheduler.ts",
+    "../vocab-core/src/session.ts",
     "../vocab-core/src/rng.ts"
   ]
 }

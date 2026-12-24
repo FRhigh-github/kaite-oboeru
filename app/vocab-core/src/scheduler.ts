@@ -240,25 +240,15 @@ const WEIGHT_SCALE = 1_000_000;
  * ここに追加するものは必ず「省略時は従来どおり」であること。
  *
  * アプリ側は「3回連続正解でクリア」という別の進み方を採るため、
- * 復習日ではなく連続正解数で出題を決めたい。その差し替え口。
+ * 候補の絞り込みは session.ts が行う。そのための差し替え口。
  */
 export interface NextWordOptions {
   /** 復習日を無視し、未クリアの語すべてを候補にする */
   ignoreDue?: boolean;
   /** 出題対象から外す語（クリア済みなど） */
   exclude?: ReadonlySet<number>;
-  /** 出題の重み。省略時は FSRS の想起率から決める */
-  weightOf?: (state: CardState, day: number) => number;
   /** 新規語を投入するか。省略時は復習待ち数と1日の上限から判断する */
   introduceNew?: boolean;
-  /**
-   * 出題の順番。小さい語ほど先に出す。
-   *
-   * 抽選より優先され、この値が最小の語だけが抽選に残る。
-   * アプリ側で「まちがえた語は20問後、あたった語は40問後」という
-   * 決まった間隔を守るために使う。省略時は全候補が抽選に残る。
-   */
-  preferOrder?: (state: CardState) => number;
 }
 
 /**
@@ -424,15 +414,7 @@ export class Scheduler {
       }
     }
 
-    let pool = this.candidates(states, day, options);
-    if (pool.length > 0 && options.preferOrder) {
-      // 「出す順番」が指定されているときは、いちばん順番の早い語だけを残す。
-      // 同着が複数あればそのなかで抽選する。
-      const order = options.preferOrder;
-      const keys = pool.map((id) => order(states.get(id)!));
-      const min = Math.min(...keys);
-      pool = pool.filter((_, i) => keys[i] === min);
-    }
+    const pool = this.candidates(states, day, options);
     if (pool.length === 0) {
       if (options.introduceNew ?? introducedToday < this.config.newPerDay) {
         const wordId = this.popNew(states, options.exclude);
@@ -444,8 +426,7 @@ export class Scheduler {
       return null;
     }
 
-    const weightOf = options.weightOf ?? ((s: CardState, d: number) => this.weight(s, d));
-    const weights = this.quantized(pool.map((id) => weightOf(states.get(id)!, day)));
+    const weights = this.quantized(pool.map((id) => this.weight(states.get(id)!, day)));
     const total = weights.reduce((a, b) => a + b, 0);
     const r = this.rng.below(total);
     let acc = 0;

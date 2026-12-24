@@ -8,7 +8,7 @@ import { renderHome } from "./home.ts";
 import { renderStats } from "./stats.ts";
 import { renderSettings } from "./settings.ts";
 import { initSpeech } from "./speech.ts";
-import { requestPersist } from "./storage.ts";
+import { dayIndex, requestPersist } from "./storage.ts";
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -50,8 +50,25 @@ function shell(): { view: HTMLElement } {
 
 let view: HTMLElement;
 
+// オフライン動作のための Service Worker。新しい版が届いたら render() が取り込む。
+let updateReady = false;
+const applyUpdate = registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    updateReady = true;
+    if (app && currentView === "study" && app.homeOpen) render();
+  },
+});
+
 function render(): void {
   if (!app) return;
+  // 新しい版は、問題を解いていないホーム画面でだけ取り込む（読み直しが入る）。
+  if (updateReady && currentView === "study" && app.homeOpen) {
+    updateReady = false;
+    void applyUpdate();
+  }
+  // アプリを開いたまま日をまたぐことがあるので、描くたびに数え直す。
+  app.today = dayIndex(app.meta.dayZero);
   for (const btn of root.querySelectorAll<HTMLButtonElement>("[data-view]")) {
     if (btn.dataset.view === currentView) {
       btn.setAttribute("aria-current", "page");
@@ -110,9 +127,11 @@ async function start(): Promise<void> {
   render();
 }
 
-// オフライン動作のための Service Worker。
-// 更新があれば次回起動時に自動で適用される。
-registerSW({ immediate: true });
+// 日をまたいで戻ってきたとき、ホームと統計の「今日」を描き直す。
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !app) return;
+  if (currentView === "stats" || (currentView === "study" && app.homeOpen)) render();
+});
 
 // 読み上げ音声は非同期に揃うので先に用意しておく
 initSpeech();

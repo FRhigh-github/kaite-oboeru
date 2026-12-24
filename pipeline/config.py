@@ -18,6 +18,8 @@ for _d in (SOURCES, BUILD, OUT, DATA):
 OVERRIDES_PATH = DATA / "manual_overrides.json"
 # 要対応の語をテンプレートとして書き出す先
 TODO_PATH = DATA / "needs_review.json"
+# 単語 → 番号の対応。学習記録がこの番号で保存されるので、**消さないこと**。
+ID_MAP_PATH = DATA / "word_ids.json"
 
 
 # --- データソース ---

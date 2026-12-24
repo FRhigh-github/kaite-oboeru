@@ -37,8 +37,6 @@ final class NormalizerTests: XCTestCase {
             ("をたすける", ["たすける"]),
             ("かんがえる、けんとうする", ["かんがえる"]),
             ("たすける/すくう", ["すくう"]),
-            ("じゅつこうする", ["じゅっこうする"]),   // タイプミス許容
-            ("きゃっかんてけ", ["きゃっかんてき"]),
             ("さかな", ["さかな"]),
         ]
         for (input, answers) in cases {
@@ -52,6 +50,8 @@ final class NormalizerTests: XCTestCase {
             ("かんが", ["かんがえる"]),
             ("れきし", ["れきしてき"]),
             ("さかな", ["さか"]),
+            ("じゅつこうする", ["じゅっこうする"]),   // タイプミス
+            ("あんてい", ["ふあんてい"]),             // 1文字違いで逆の意味
         ]
         for (input, answers) in cases {
             XCTAssertEqual(Normalizer.judge(input, answers: answers), .unsure,

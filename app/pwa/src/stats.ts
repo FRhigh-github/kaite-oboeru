@@ -1,7 +1,8 @@
 // 統計画面。
 
 import { isNew } from "../../vocab-core/src/scheduler.ts";
-import { isCleared, streakOf, CLEAR_STREAK, type App } from "./app.ts";
+import { CLEAR_STREAK } from "../../vocab-core/src/session.ts";
+import { isCleared, streakOf, type App } from "./app.ts";
 import { loadLogs } from "./storage.ts";
 import { escapeHtml } from "./study.ts";
 

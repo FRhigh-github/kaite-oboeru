@@ -1,5 +1,5 @@
 # ダウンロードした元データ（再配布しない。step1 で再取得できる）
-sources/
+/sources/
 
 # パイプラインの中間生成物
 build/
@@ -25,3 +25,10 @@ __pycache__/
 # ローカルの秘密（APIキーなど）。絶対にコミットしない。
 .env.local
 .env.*.local
+
+# 作業者ごとの作業フォルダー
+.worktrees/
+
+# 自作モデル: ml/make_data.py と Colab で作り直せる
+ml/data/
+ml/out/

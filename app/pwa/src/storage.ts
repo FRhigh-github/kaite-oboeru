@@ -4,6 +4,7 @@
 // **エクスポート機能は必須**。settings 画面から JSON を書き出せるようにしてある。
 
 import type { CardState } from "../../vocab-core/src/scheduler.ts";
+import type { WordProgress } from "../../vocab-core/src/session.ts";
 
 const DB_NAME = "eitango";
 const DB_VERSION = 3;
@@ -12,13 +13,7 @@ const STORE_CARDS = "cards";
 const STORE_META = "meta";
 const STORE_LOG = "log";
 const STORE_PROGRESS = "progress";
-/**
- * APIキーなど、外に出してはいけない値の置き場。
- *
- * `meta` に混ぜないのは `exportBackup()` が `meta` を丸ごと書き出すため。
- * バックアップJSONは機種を移るときに人に渡したりクラウドに置いたりするので、
- * そこにキーが載ると漏れる。このストアはバックアップの対象外にしてある。
- */
+/** 以前 APIキーを入れていた場所。もう使わないので、起動時に中身を消す。 */
 const STORE_SECRETS = "secrets";
 
 /**
@@ -45,9 +40,6 @@ export interface AppMeta {
   dayZero: string;
   /** 出題順を決める乱数シード。ユーザーごとに違う順序になる。 */
   seed: number;
-  /** 新規語を投入した日と件数 */
-  lastIntroDay: number;
-  introducedToday: number;
   createdAt: string;
   /**
    * 出題対象のグループ番号。
@@ -62,7 +54,7 @@ export interface AppMeta {
   lastBackupDay: number;
   /**
    * これまでに解答した総問題数。
-   * 「まちがえた語は◯問後、あたった語は◯問後」という間隔を数えるための時計。
+   * 出題の間隔（session.ts の GAPS）を数えるための時計。
    * 日付ではなく問題数で数えるので、途中でアプリを閉じても間隔は保たれる。
    */
   askedCount: number;
@@ -76,18 +68,13 @@ export interface AppMeta {
    * 書き取りが済むまで次の問題へ進まない。
    */
   retypeOnWrong: boolean;
-  /**
-   * 不正解のとき、AI（TypeSafe Jev）に「訳として認めてよいか」を聞き直すか。
-   * キーが登録されていないと、この値が true でも何も起こらない。
-   */
-  aiJudge: boolean;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -107,10 +94,55 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_SECRETS);
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // iOS はアプリを裏に回しているあいだに接続を切ることがある。
+      // 切れたものを使い回すと、以後の保存がすべて失敗する。
+      db.onclose = () => { dbPromise = null; };
+      // 別のタブが新しい版を開こうとしたら譲る。居座ると向こうが起動できない。
+      db.onversionchange = () => { db.close(); dbPromise = null; };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
-  return dbPromise;
+  dbPromise = opening;
+  return opening;
+}
+
+/**
+ * 1つのトランザクションで読み書きする。全部残るか、何も残らないかのどちらか。
+ *
+ * 途中で例外が出たら必ず abort する。しないと、そこまでの操作
+ * （読み込み前の全消去など）だけが確定してしまう。
+ */
+async function transact<T>(
+  stores: string[],
+  mode: IDBTransactionMode,
+  run: (t: IDBTransaction) => IDBRequest<T> | void,
+): Promise<T> {
+  const attempt = async () => {
+    const db = await openDB();
+    const t = db.transaction(stores, mode);
+    return new Promise<T>((resolve, reject) => {
+      let req: IDBRequest<T> | void;
+      t.oncomplete = () => resolve(req ? req.result : (undefined as T));
+      t.onabort = () => reject(t.error ?? new Error("保存が中断されました"));
+      try {
+        req = run(t);
+      } catch (e) {
+        t.abort();
+        reject(e);
+      }
+    });
+  };
+  try {
+    return await attempt();
+  } catch {
+    // 接続が切れていた場合に備え、開き直して一度だけやり直す。
+    void dbPromise?.then((db) => db.close(), () => {});
+    dbPromise = null;
+    return attempt();
+  }
 }
 
 function tx<T>(
@@ -118,15 +150,7 @@ function tx<T>(
   mode: IDBTransactionMode,
   run: (s: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {
-  return openDB().then(
-    (db) =>
-      new Promise<T>((resolve, reject) => {
-        const t = db.transaction(store, mode);
-        const req = run(t.objectStore(store));
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      }),
-  );
+  return transact([store], mode, (t) => run(t.objectStore(store)));
 }
 
 // --- カード ---
@@ -135,18 +159,22 @@ export async function loadCards(): Promise<CardState[]> {
   return tx<CardState[]>(STORE_CARDS, "readonly", (s) => s.getAll());
 }
 
-export async function saveCard(card: CardState): Promise<void> {
-  await tx(STORE_CARDS, "readwrite", (s) => s.put(card));
+/** 1問ぶんの記録。 */
+export interface AnswerRecord {
+  card: CardState;
+  progress: WordProgress;
+  log: ReviewLog;
 }
 
-export async function saveCards(cards: readonly CardState[]): Promise<void> {
-  const db = await openDB();
-  await new Promise<void>((resolve, reject) => {
-    const t = db.transaction(STORE_CARDS, "readwrite");
-    const store = t.objectStore(STORE_CARDS);
-    for (const c of cards) store.put(c);
-    t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
+/** 解答の記録をまとめて残す。一部だけ残ることはない。 */
+export async function saveAnswers(meta: AppMeta, records: readonly AnswerRecord[]): Promise<void> {
+  await transact([STORE_META, STORE_CARDS, STORE_PROGRESS, STORE_LOG], "readwrite", (t) => {
+    t.objectStore(STORE_META).put(meta, "app");
+    for (const r of records) {
+      t.objectStore(STORE_CARDS).put(r.card);
+      t.objectStore(STORE_PROGRESS).put(r.progress);
+      t.objectStore(STORE_LOG).add(r.log);
+    }
   });
 }
 
@@ -199,42 +227,16 @@ export async function requestPersist(): Promise<PersistState> {
 
 // --- 連続正解数 ---
 
-/**
- * 1語ぶんの「クリアまでの進み具合」。
- *
- * FSRS のカード状態（出題間隔）とは別に持つ。
- * ユーザーから見える達成条件は日付ではなく「3回連続で正解」なので、
- * 経過日数に左右されない素のカウンタが要る。
- */
-export interface WordProgress {
-  wordId: number;
-  /** 連続正解数。まちがえたら 0 に戻る。 */
-  streak: number;
-  /** まちがえた回数の累計（苦手な語の表示に使う） */
-  misses: number;
-  /**
-   * 連続してまちがえた回数。正解したら 0 に戻る。
-   * 「この語で何回つまずいているか」を出題中に見せるために持つ。
-   * 累計の misses では、昔つまずいた語といま詰まっている語が区別できない。
-   */
-  wrongStreak?: number;
-  /**
-   * 次に出してよくなる時点（AppMeta.askedCount の値）。
-   * 直前の解答が正解なら +GAP_CORRECT、不正解なら +GAP_WRONG 先を指す。
-   * 未設定（古いデータ）の語は 0 とみなし、すぐ出題対象になる。
-   */
-  dueAt?: number;
-}
-
 export async function loadProgress(): Promise<WordProgress[]> {
   return tx<WordProgress[]>(STORE_PROGRESS, "readonly", (s) => s.getAll());
 }
 
-export async function saveProgress(p: WordProgress): Promise<void> {
-  await tx(STORE_PROGRESS, "readwrite", (s) => s.put(p));
-}
-
 // --- メタ情報 ---
+
+/** 以前のバージョンが端末に残した APIキーを消す。 */
+export async function clearSecrets(): Promise<void> {
+  await tx(STORE_SECRETS, "readwrite", (s) => s.clear());
+}
 
 export async function loadMeta(): Promise<AppMeta | null> {
   const value = await tx<AppMeta | undefined>(STORE_META, "readonly", (s) =>
@@ -247,29 +249,7 @@ export async function saveMeta(meta: AppMeta): Promise<void> {
   await tx(STORE_META, "readwrite", (s) => s.put(meta, "app"));
 }
 
-// --- 秘密の値 ---
-
-const KEY_TYPESAFE = "typesafeApiKey";
-
-export async function loadApiKey(): Promise<string> {
-  const value = await tx<string | undefined>(STORE_SECRETS, "readonly", (s) =>
-    s.get(KEY_TYPESAFE),
-  );
-  return value ?? "";
-}
-
-/** 空文字を渡すと消す。 */
-export async function saveApiKey(key: string): Promise<void> {
-  // put と delete は返す型が違うので、三項演算子にまとめると型が合わない。
-  if (key) await tx(STORE_SECRETS, "readwrite", (s) => s.put(key, KEY_TYPESAFE));
-  else await tx(STORE_SECRETS, "readwrite", (s) => s.delete(KEY_TYPESAFE));
-}
-
 // --- 解答ログ ---
-
-export async function appendLog(entry: ReviewLog): Promise<void> {
-  await tx(STORE_LOG, "readwrite", (s) => s.add(entry));
-}
 
 export async function loadLogs(): Promise<ReviewLog[]> {
   return tx<ReviewLog[]>(STORE_LOG, "readonly", (s) => s.getAll());
@@ -330,40 +310,47 @@ export async function exportBackup(): Promise<Backup> {
   };
 }
 
-export async function importBackup(backup: Backup): Promise<void> {
-  if (backup?.format !== "eitango-backup") {
+/**
+ * 読み込む前に形を確かめる。
+ * 壊れた値を入れてしまうと、次から起動できなくなる。
+ */
+function assertBackup(b: Backup): void {
+  if (b?.format !== "eitango-backup") {
     throw new Error("このファイルはこのアプリのバックアップではありません。");
   }
-  const db = await openDB();
-  await new Promise<void>((resolve, reject) => {
-    const t = db.transaction(
-      [STORE_CARDS, STORE_META, STORE_LOG, STORE_PROGRESS], "readwrite");
+  const lists = [b.cards, b.logs, b.progress ?? []];
+  const wordIdsOk = lists.every(
+    (list) => Array.isArray(list) && list.every((x) => Number.isInteger(x?.wordId)),
+  );
+  const m = b.meta;
+  const metaOk =
+    !m ||
+    (/^\d{4}-\d{2}-\d{2}$/.test(String(m.dayZero)) &&
+      Number.isInteger(m.seed) &&
+      (m.selectedGroups === undefined ||
+        (Array.isArray(m.selectedGroups) && m.selectedGroups.every(Number.isInteger))));
+  if (!wordIdsOk || !metaOk) {
+    throw new Error("ファイルが壊れています。いまの学習データはそのままです。");
+  }
+}
+
+export async function importBackup(backup: Backup): Promise<void> {
+  assertBackup(backup);
+  await transact([STORE_CARDS, STORE_META, STORE_LOG, STORE_PROGRESS], "readwrite", (t) => {
     t.objectStore(STORE_CARDS).clear();
     t.objectStore(STORE_LOG).clear();
     t.objectStore(STORE_PROGRESS).clear();
-    for (const c of backup.cards ?? []) t.objectStore(STORE_CARDS).put(c);
+    for (const c of backup.cards) t.objectStore(STORE_CARDS).put(c);
     for (const p of backup.progress ?? []) t.objectStore(STORE_PROGRESS).put(p);
-    for (const l of backup.logs ?? []) {
-      const { id, ...rest } = l;
-      t.objectStore(STORE_LOG).add(rest as ReviewLog);
-    }
+    for (const { id, ...rest } of backup.logs) t.objectStore(STORE_LOG).add(rest);
     if (backup.meta) t.objectStore(STORE_META).put(backup.meta, "app");
-    t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
   });
 }
 
 /** 学習データを全消去する（設定画面から明示的に呼ぶ）。 */
 export async function clearAll(): Promise<void> {
-  const db = await openDB();
-  await new Promise<void>((resolve, reject) => {
-    const t = db.transaction(
-      [STORE_CARDS, STORE_META, STORE_LOG, STORE_PROGRESS], "readwrite");
-    t.objectStore(STORE_CARDS).clear();
-    t.objectStore(STORE_META).clear();
-    t.objectStore(STORE_LOG).clear();
-    t.objectStore(STORE_PROGRESS).clear();
-    t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
+  const stores = [STORE_CARDS, STORE_META, STORE_LOG, STORE_PROGRESS];
+  await transact(stores, "readwrite", (t) => {
+    for (const name of stores) t.objectStore(name).clear();
   });
 }

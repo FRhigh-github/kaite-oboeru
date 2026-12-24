@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "generated_at": "2026-08-01T16:16:15.449226+00:00",
-  "word_count": 1883,
+  "generated_at": "2026-12-24T03:08:10.109423+00:00",
+  "word_count": 1884,
   "answer_script": "hiragana",
   "words_per_group": 100,
   "group_count": 19,
@@ -12,5 +12,5 @@
     "JMdict (EDRDG)"
   ],
   "attribution_required": true,
-  "synced_at": "2026-08-01T16:17:06.027Z"
+  "synced_at": "2026-12-24T03:08:47.633Z"
 }

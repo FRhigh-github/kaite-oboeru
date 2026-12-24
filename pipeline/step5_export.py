@@ -15,7 +15,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timezone
 
-from config import BUILD, OUT, WORDS_PER_GROUP
+from config import BUILD, ID_MAP_PATH, OUT, WORDS_PER_GROUP
 from normalizer import judge, normalize, variants
 
 ATTRIBUTION = """\
@@ -50,6 +50,21 @@ Licensed under CC BY-SA 4.0.
 """
 
 
+def assign_ids(words: list[dict], previous: dict[str, int]) -> None:
+    """単語に番号を振る。前回あった単語は必ず同じ番号にする.
+
+    学習記録は端末の中にこの番号で保存されている。並び順で振り直すと、
+    語を1つ足しただけで全員の記録が別の単語にずれる。
+    """
+    next_id = max(previous.values(), default=0) + 1
+    for x in words:
+        if x["word"] in previous:
+            x["id"] = previous[x["word"]]
+        else:
+            x["id"] = next_id
+            next_id += 1
+
+
 def main() -> int:
     wl_path, rf_path = BUILD / "wordlist.json", BUILD / "refined.json"
     if not rf_path.exists():
@@ -78,9 +93,16 @@ def main() -> int:
         })
 
     # グループ番号。頻度順に 100 語ずつ区切る（グループ1が最も易しい）。
-    for i, x in enumerate(words, 1):
-        x["id"] = i
-        x["group"] = (i - 1) // WORDS_PER_GROUP + 1
+    # 消えた単語の番号も使い回さないよう、これまでの番号は id_map に残し続ける。
+    ids: dict[str, int] = {}
+    if ID_MAP_PATH.exists():
+        ids = json.loads(ID_MAP_PATH.read_text(encoding="utf-8"))
+    assign_ids(words, ids)
+    ids.update((x["word"], x["id"]) for x in words)
+    ID_MAP_PATH.write_text(
+        json.dumps(ids, ensure_ascii=False, indent=0), encoding="utf-8")
+    for i, x in enumerate(words):
+        x["group"] = i // WORDS_PER_GROUP + 1
 
     group_count = (len(words) - 1) // WORDS_PER_GROUP + 1
 
