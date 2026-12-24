@@ -17,7 +17,6 @@ import {
   wrongStreakOf,
   type App,
 } from "./app.ts";
-import { backupDue, saveBackup } from "./backup.ts";
 import { KanaKeyboard } from "./kana-keyboard.ts";
 import { speak } from "./speech.ts";
 import { saveAnswers } from "./storage.ts";
@@ -28,7 +27,7 @@ const QUICK_ANSWER_MS = 4000;
 /** 保存の順番待ち。重ねて走らせると、同じ解答がログに2回入る。 */
 let saving: Promise<void> = Promise.resolve();
 
-function flush(app: App): Promise<void> {
+export function flush(app: App): Promise<void> {
   saving = saving
     .then(async () => {
       const batch = [...app.unsaved];
@@ -65,35 +64,16 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
       <span class="part-action">パートを<br>えらぶ<span class="part-chevron">›</span></span>
     </button>`;
 
-  // --- バックアップの呼びかけ -------------------------------------------
-  // 端末の初期化やアプリの削除では、端末内のデータはどうやっても消える。
-  // 使い始めてしばらくたったときと、そのあと月に一度だけ声をかける。
-  const notice =
-    app.saveFailed
-      ? `<div class="notice" role="alert">
-           <span>${app.unsaved.length}問ぶんを保存できていません。次の解答でもう一度保存します</span>
-         </div>`
-      : backupDue(app) && !app.backupNoticeClosed
-      ? `<div class="notice">
-           <span>学習データを保存しておきませんか</span>
-           <span class="notice-actions">
-             <button data-backup>保存</button>
-             <button data-backup-close aria-label="閉じる">×</button>
-           </span>
-         </div>`
-      : "";
+  // 保存は自動。うまくいかなかったときだけ知らせる。
+  const notice = app.saveFailed
+    ? `<div class="notice" role="alert">
+         <span>${app.unsaved.length}問ぶんを保存できていません。次の解答でもう一度保存します</span>
+       </div>`
+    : "";
 
   const bindPartBar = () => {
     root.querySelector<HTMLButtonElement>("[data-part]")?.addEventListener("click", () => {
       app.partPickerOpen = true;
-      rerender();
-    });
-    root.querySelector<HTMLButtonElement>("[data-backup]")?.addEventListener("click", async () => {
-      if (await saveBackup(app)) app.backupNoticeClosed = true;
-      rerender();
-    });
-    root.querySelector<HTMLButtonElement>("[data-backup-close]")?.addEventListener("click", () => {
-      app.backupNoticeClosed = true;
       rerender();
     });
   };

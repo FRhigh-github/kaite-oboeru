@@ -2,7 +2,7 @@ import "./style.css";
 import { registerSW } from "virtual:pwa-register";
 
 import { boot, type App } from "./app.ts";
-import { renderStudy } from "./study.ts";
+import { flush, renderStudy } from "./study.ts";
 import { renderGroups } from "./groups.ts";
 import { renderHome } from "./home.ts";
 import { renderStats } from "./stats.ts";
@@ -129,6 +129,8 @@ async function start(): Promise<void> {
 
 // 日をまたいで戻ってきたとき、ホームと統計の「今日」を描き直す。
 document.addEventListener("visibilitychange", () => {
+  // 保存しそこねた解答があれば、閉じられる前にもう一度書く
+  if (app?.unsaved.length) void flush(app);
   if (document.hidden || !app) return;
   if (currentView === "stats" || (currentView === "study" && app.homeOpen)) render();
 });

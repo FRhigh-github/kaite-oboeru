@@ -129,8 +129,6 @@ export interface App {
   current: CurrentQuestion | null;
   /** この起動で解答した回数（統計表示用） */
   answeredThisSession: number;
-  /** バックアップの呼びかけを「あとで」で閉じたか（この起動のあいだだけ） */
-  backupNoticeClosed: boolean;
   /**
    * 学習画面でパート選択を出しているか。
    * パート選択と学習を別タブに分けると行き来がややこしいので、
@@ -175,7 +173,6 @@ export async function boot(baseUrl: string): Promise<App> {
       selectedGroups: [1],
       speechEnabled: true,
       speechVolume: 1,
-      lastBackupDay: -1,
       askedCount: 0,
       toggleInput: true,
       retypeOnWrong: true,
@@ -187,7 +184,6 @@ export async function boot(baseUrl: string): Promise<App> {
     !Array.isArray(meta.selectedGroups) ||
     typeof meta.speechEnabled !== "boolean" ||
     typeof meta.speechVolume !== "number" ||
-    typeof meta.lastBackupDay !== "number" ||
     typeof meta.askedCount !== "number" ||
     typeof meta.toggleInput !== "boolean" ||
     typeof meta.retypeOnWrong !== "boolean"
@@ -197,7 +193,6 @@ export async function boot(baseUrl: string): Promise<App> {
       selectedGroups: Array.isArray(meta.selectedGroups) ? meta.selectedGroups : [1],
       speechEnabled: typeof meta.speechEnabled === "boolean" ? meta.speechEnabled : true,
       speechVolume: typeof meta.speechVolume === "number" ? meta.speechVolume : 1,
-      lastBackupDay: typeof meta.lastBackupDay === "number" ? meta.lastBackupDay : -1,
       askedCount: typeof meta.askedCount === "number" ? meta.askedCount : 0,
       toggleInput: typeof meta.toggleInput === "boolean" ? meta.toggleInput : true,
       retypeOnWrong: typeof meta.retypeOnWrong === "boolean" ? meta.retypeOnWrong : true,
@@ -231,7 +226,6 @@ export async function boot(baseUrl: string): Promise<App> {
     meta,
     today,
     answeredThisSession: 0,
-    backupNoticeClosed: false,
     partPickerOpen: false,
     homeOpen: true,
     current: null,

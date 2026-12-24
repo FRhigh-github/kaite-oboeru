@@ -10,6 +10,13 @@
 import { isNew } from "../../vocab-core/src/scheduler.ts";
 import { isCleared, type App } from "./app.ts";
 import { LEVELS } from "./groups.ts";
+import { requestPersist } from "./storage.ts";
+
+/** iPhone のブラウザで開いているか。ホーム画面のアプリとは保存場所が別になる。 */
+function inIosBrowser(): boolean {
+  const nav = navigator as Navigator & { standalone?: boolean };
+  return nav.standalone === false; // iOS だけにある値。ホーム画面から開くと true
+}
 
 export function renderHome(app: App, root: HTMLElement, rerender: () => void): void {
   const currentPart = app.meta.selectedGroups[0] ?? 1;
@@ -93,9 +100,16 @@ export function renderHome(app: App, root: HTMLElement, rerender: () => void): v
       <button class="primary home-start" data-start>
         ${started ? "つづける" : "はじめる"}
       </button>
+      <p class="home-saved">${
+        // 途中まで進んだ人に勧めると、保存場所が変わって最初からになってしまう
+        !started && inIosBrowser()
+          ? "先にホーム画面に追加すると、記録が消えにくくなります"
+          : "記録はこの端末に自動で保存されます"
+      }</p>
     </div>`;
 
   root.querySelector<HTMLButtonElement>("[data-start]")!.addEventListener("click", () => {
+    void requestPersist();
     // まずパートを選ばせる。どこをやるかを決めてから問題に入る。
     app.homeOpen = false;
     app.partPickerOpen = true;

@@ -5,13 +5,12 @@
 // メニューから開ける独立した画面での表示を求めている。削除しないこと。
 
 import type { App } from "./app.ts";
-import { canShareFiles, lastBackupText, saveBackup } from "./backup.ts";
+import { saveBackup } from "./backup.ts";
 import { speak } from "./speech.ts";
 import {
   clearAll,
   importBackup,
   persistState,
-  requestPersist,
   saveMeta,
   type Backup,
   type PersistState,
@@ -28,29 +27,17 @@ export async function renderSettings(
     <h2>設定</h2>
 
     <div class="card">
-      <h3>学習データの保存</h3>
-      <p class="note" data-role="persist">確認中…</p>
-      <div class="settings-actions" style="margin-top:12px" data-role="persist-action" hidden>
-        <button class="secondary" data-action="persist">消えないようにする</button>
-      </div>
-
-      <div class="slider-row">
-        <div class="slider-head">
-          <span>控えを取る</span>
-          <span class="note" data-role="last-backup">${lastBackupText(app)}</span>
+      <h3>学習の記録</h3>
+      <p class="note">答えるたびに、この端末に自動で保存しています。</p>
+      <p class="note" data-role="persist"></p>
+      <details class="fold">
+        <summary>機種を変えるとき</summary>
+        <p class="note">前の端末で書き出し、新しい端末で読み込みます。</p>
+        <div class="settings-actions">
+          <button class="secondary" data-action="export">書き出す</button>
+          <button class="secondary" data-action="import">読み込む</button>
         </div>
-        <div class="settings-actions" style="margin-top:10px">
-          <button class="secondary" data-action="export">${
-            canShareFiles() ? "ファイルに保存" : "書き出す"
-          }</button>
-        </div>
-        <details class="fold">
-          <summary>控えから戻す</summary>
-          <div class="settings-actions" style="margin-top:12px">
-            <button class="secondary" data-action="import">読み込む</button>
-          </div>
-        </details>
-      </div>
+      </details>
       <input type="file" accept="application/json,.json" hidden data-role="file" />
     </div>
 
@@ -119,26 +106,13 @@ export async function renderSettings(
 
   const fileInput = root.querySelector<HTMLInputElement>('[data-role="file"]')!;
 
-  // 保存領域が保護されているか。要求はユーザー操作の中だと通りやすいので、
-  // 保護されていないときだけボタンを出す。
-  const persistText = root.querySelector<HTMLElement>('[data-role="persist"]')!;
-  const persistAction = root.querySelector<HTMLElement>('[data-role="persist-action"]')!;
-
-  const showPersist = (state: PersistState): void => {
-    persistText.textContent = {
-      persisted: "この端末に保存されています。勝手に消えません",
-      denied: "端末の空きが減ると消えることがあります",
-      unsupported: "このブラウザでは保護できません。ときどき書き出してください",
-    }[state];
-    persistAction.hidden = state !== "denied";
+  const persistText: Record<PersistState, string> = {
+    persisted: "空き容量が減っても消えません。",
+    denied: "空き容量が減ると、消えることがあります。",
+    unsupported: "",
   };
-
-  showPersist(await persistState());
-
-  root.querySelector<HTMLButtonElement>('[data-action="persist"]')!
-    .addEventListener("click", async () => {
-      showPersist(await requestPersist());
-    });
+  root.querySelector<HTMLElement>('[data-role="persist"]')!.textContent =
+    persistText[await persistState()];
 
   root.querySelector<HTMLInputElement>('[data-role="toggle-input"]')!
     .addEventListener("change", async (e) => {
@@ -180,9 +154,11 @@ export async function renderSettings(
 
   root.querySelector<HTMLButtonElement>('[data-action="export"]')!
     .addEventListener("click", async () => {
-      await saveBackup(app);
-      root.querySelector<HTMLElement>('[data-role="last-backup"]')!.textContent =
-        lastBackupText(app);
+      try {
+        await saveBackup();
+      } catch (e) {
+        alert(`書き出せませんでした: ${e instanceof Error ? e.message : e}`);
+      }
     });
 
   root.querySelector<HTMLButtonElement>('[data-action="import"]')!
@@ -193,7 +169,7 @@ export async function renderSettings(
     if (!file) return;
     try {
       const backup = JSON.parse(await file.text()) as Backup;
-      if (!confirm("現在の学習データを、読み込むバックアップで置き換えます。よろしいですか？")) {
+      if (!confirm("この端末の記録を、読み込むファイルの記録で置き換えます。よろしいですか？")) {
         return;
       }
       await importBackup(backup);

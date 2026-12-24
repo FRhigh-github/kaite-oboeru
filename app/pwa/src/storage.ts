@@ -1,7 +1,7 @@
 // 学習データの永続化 (IndexedDB)。
 //
-// iOS の PWA はストレージが退避される可能性があるため、
-// **エクスポート機能は必須**。settings 画面から JSON を書き出せるようにしてある。
+// 解答を判定した時点で自動で保存する。ブラウザに消されないよう永続モードも
+// 要求する。機種変更だけは防げないので、設定画面から JSON を書き出せる。
 
 import type { CardState } from "../../vocab-core/src/scheduler.ts";
 import type { WordProgress } from "../../vocab-core/src/session.ts";
@@ -50,8 +50,6 @@ export interface AppMeta {
   speechEnabled: boolean;
   /** 読み上げの音量 (0..1)。端末の音量とは別に下げられるようにする。 */
   speechVolume: number;
-  /** 最後にバックアップを書き出した日 (dayZero からの日数)。-1 = 未実施。 */
-  lastBackupDay: number;
   /**
    * これまでに解答した総問題数。
    * 出題の間隔（session.ts の GAPS）を数えるための時計。
@@ -212,7 +210,7 @@ export async function persistState(): Promise<PersistState> {
  *
  * 断られても学習はできるので、例外は投げず状態だけ返す。
  * ブラウザによってはユーザー操作の中でないと通らないので、
- * 起動時と設定画面のボタンの両方から呼ぶ。
+ * 起動時と、ホームの「はじめる」を押したときの両方で呼ぶ。
  */
 export async function requestPersist(): Promise<PersistState> {
   const s = storageManager();
