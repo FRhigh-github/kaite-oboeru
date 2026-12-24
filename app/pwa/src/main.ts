@@ -7,6 +7,7 @@ import { renderGroups } from "./groups.ts";
 import { renderHome } from "./home.ts";
 import { renderStats } from "./stats.ts";
 import { renderSettings } from "./settings.ts";
+import { loadMeaningJudge } from "./meaning.ts";
 import { initSpeech } from "./speech.ts";
 import { dayIndex, requestPersist } from "./storage.ts";
 
@@ -142,4 +143,5 @@ initSpeech();
 // 断られてもアプリは動くので結果は見ない（状態は設定画面で確認できる）。
 void requestPersist();
 
-void start();
+// 意味の判定は大きいので、画面を出したあとに裏で読み込む
+void start().then(loadMeaningJudge);

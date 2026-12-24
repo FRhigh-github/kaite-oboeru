@@ -7,7 +7,7 @@
 // 出題中の問題は App が保持している（app.current）。描画のたびに次の語を
 // 引くと、学習タブを押し直しただけで問題が変わってしまうため。
 
-import { judge, type Judgement } from "../../vocab-core/src/normalizer.ts";
+import { better, judge } from "../../vocab-core/src/normalizer.ts";
 import { gradeFrom, isNew, review } from "../../vocab-core/src/scheduler.ts";
 import { applyAnswer, CLEAR_STREAK, pickNext } from "../../vocab-core/src/session.ts";
 import {
@@ -18,6 +18,7 @@ import {
   type App,
 } from "./app.ts";
 import { KanaKeyboard } from "./kana-keyboard.ts";
+import { judgeMeaning } from "./meaning.ts";
 import { speak } from "./speech.ts";
 import { saveAnswers } from "./storage.ts";
 
@@ -135,7 +136,10 @@ export function renderStudy(app: App, root: HTMLElement, rerender: () => void): 
     keyboard?.destroy();
     keyboard = null;
     const elapsedMs = performance.now() - question.shownAt;
-    const local = trimmed ? judge(trimmed, word.answers, word.near) : "wrong";
+    // 字面と意味の両方で見て、甘いほうを採る。「合っているのにバツ」を減らすため。
+    const local = trimmed
+      ? better(judge(trimmed, word.answers, word.near), judgeMeaning(word.word, trimmed))
+      : "wrong";
 
     question.phase = { kind: "judged", judgement: local, input: trimmed, elapsedMs };
     // 「惜しい」は本人の申告を待つ。ほかはもう決まっているので、ここで記録する。

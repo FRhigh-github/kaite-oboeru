@@ -2,7 +2,7 @@
 
   wsl -d Ubuntu -- ~/.local/share/uv/tools/google-colab-cli/bin/python ml/colab_run.py 01_train.ipynb [GPU] [追加で送るファイル]
 
-GPU は T4（省略時）、L4、A100。A100,L4 のように並べると、空いているほうを取れるまで待つ。結果は ml/out/<ノートブック名>/ に入る。
+GPU は T4（省略時）、L4、A100。A100,L4 のように並べると、約8分は先頭だけを待ち、だめなら残りも頼む。結果は ml/out/<ノートブック名>/ に入る。
 
 ログインは最初の1回だけ。Windows の DPAPI で暗号化して WSL の ~/.config/colab-cli/token.dpapi に保存し、
 この Windows アカウントでしか開けない。やめるときは、このファイルを消して Google アカウントで許可を取り消す。
@@ -75,10 +75,11 @@ def main() -> int:
     keyring.set_keyring(WindowsKeyring())
     if colab("usage"):
         return 1
-    for _ in range(20):  # 混んでいると断られるので、間を空けて頼み直す
-        if any(colab("new", "-s", SESSION, "--gpu", g) == 0 for g in gpus):
+    for i in range(40):  # 混んでいると断られるので、30秒おきに頼み直す
+        # A100 は数分待つと取れることが多いので、最初の約8分は先頭の GPU だけを頼む
+        if any(colab("new", "-s", SESSION, "--gpu", g) == 0 for g in (gpus[:1] if i < 16 else gpus)):
             break
-        time.sleep(60)
+        time.sleep(30)
     else:
         return 1
     try:

@@ -20,6 +20,12 @@
  */
 export type Judgement = "correct" | "unsure" | "wrong";
 
+/** 2つの判定のうち、正解に近いほう。 */
+export function better(a: Judgement, b: Judgement): Judgement {
+  const order: Judgement[] = ["wrong", "unsure", "correct"];
+  return order.indexOf(a) >= order.indexOf(b) ? a : b;
+}
+
 // --- 文字集合（Python 側の正規表現と対応）---
 
 /** _NOISE に対応。除去する記号・空白。 */

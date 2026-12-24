@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { judge, normalize, variants } from "./normalizer.ts";
+import { better, judge, normalize, variants } from "./normalizer.ts";
+import { MeaningJudge } from "./meaning.ts";
 import {
   Grade,
   newCard,
@@ -102,6 +103,44 @@ console.log(
     `  (内訳 ${Object.entries(byOutcome).sort().map(([k, v]) => `${k}:${v}`).join(" ")})`,
 );
 totalFailures += normMismatch + keysMismatch + judgeMismatch;
+
+// =============================================================================
+// 意味の判定
+// =============================================================================
+
+console.log("--------------------------------------------------");
+console.log("意味の判定");
+
+// アプリ用に数値を8bitへ丸めてあるので、点はぴったりは合わない。ずれが小さいことを見る。
+const MEANING_TOLERANCE = 0.15;
+const meaningCases = loadJson<[word: string, kana: string, score: number][]>(
+  "meaning_testcases.json",
+);
+const modelFile = readFileSync(join(here, "..", "..", "pwa", "src", "judge.bin"));
+const meaning = new MeaningJudge(Uint8Array.from(modelFile).buffer);
+let meaningMismatch = 0;
+let meaningMaxDiff = 0;
+for (const [word, kana, expected] of meaningCases) {
+  const diff = Math.abs(meaning.score(word, kana) - expected);
+  meaningMaxDiff = Math.max(meaningMaxDiff, diff);
+  if (!(diff <= MEANING_TOLERANCE)) {
+    if (meaningMismatch < 5) console.log(`  [FAIL] ${word} → ${kana} 期待${expected} ずれ${diff}`);
+    meaningMismatch++;
+  }
+}
+// 知らない単語・読めない文字では口を出さない
+if (meaning.judge("borrow", "123") !== "wrong" || meaning.judge("no-such-word", "かりる") !== "wrong") {
+  console.log("  [FAIL] 判定できない入力");
+  meaningMismatch++;
+}
+if (better("unsure", "wrong") !== "unsure" || better("unsure", "correct") !== "correct") {
+  console.log("  [FAIL] better");
+  meaningMismatch++;
+}
+console.log(
+  `  ${meaningCases.length - meaningMismatch}/${meaningCases.length} 一致（点のずれ 最大 ${meaningMaxDiff.toFixed(3)}）`,
+);
+totalFailures += meaningMismatch;
 
 // =============================================================================
 // スケジューラ
@@ -257,7 +296,7 @@ totalFailures += stepMismatch;
 
 console.log("\n==================================================");
 if (totalFailures === 0) {
-  const total = n * 2 + normVectors.judge.length + sched.steps.length;
+  const total = n * 2 + normVectors.judge.length + meaningCases.length + sched.steps.length;
   console.log(`✅ 全 ${total} 件が Python 参照実装と一致しました。`);
   process.exit(0);
 }

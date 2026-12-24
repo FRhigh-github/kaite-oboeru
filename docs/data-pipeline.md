@@ -142,3 +142,6 @@ py sample_quality.py --word ignore predict
 書くと消えます。
 
 訳語がおかしい語を見つけたときも、ここに書けば上書きできます。
+
+訳を変えたら `python ml/make_data.py`、`python ml/export_app.py` の順に実行し、
+意味の判定が見本にしている正解も新しくします（[engine.md](engine.md)）。

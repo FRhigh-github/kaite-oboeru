@@ -10,8 +10,10 @@
 out/vocabulary.json               単語データ
 out/normalization_testcases.json  判定エンジンの検証ベクタ
 out/scheduler_testcases.json      出題エンジンの検証ベクタ
+out/meaning_testcases.json        意味の判定の検証ベクタ
 out/ATTRIBUTION.md                出典表示
 app/pwa/public/data/*             上記をアプリへ取り込んだもの
+app/pwa/src/judge.bin             意味の判定モデル（JMdict の見出し語から作成）
 ```
 
 ## ライセンス
@@ -32,6 +34,9 @@ Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
 - JMdict / EDICT: <https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project>
 
 日本語訳および読みは JMdict のデータを基に、学習用に選別・編集したものです。
+
+意味の判定モデルは、JMdict の見出し語と、公開モデル Ruri v3・Qwen3-14B
+（いずれも Apache License 2.0）の出力を使って自作したものです。
 
 ## 再配布・改変するときの条件
 

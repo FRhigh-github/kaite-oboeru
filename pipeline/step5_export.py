@@ -39,6 +39,16 @@ Licensed under CC BY-SA 4.0.
 
 日本語訳および読みは JMdict のデータを基に、学習用に選別・編集したものです。
 
+## 意味の判定モデル (judge.bin)
+
+JMdict の見出し語と、次の公開モデルの出力を使って自作したものです。
+CC BY-SA 4.0 で提供します。
+
+- Ruri v3 (cl-nagoya) — Apache License 2.0
+  <https://huggingface.co/cl-nagoya/ruri-v3-310m>
+- Qwen3-14B (Qwen Team) — Apache License 2.0
+  <https://huggingface.co/Qwen/Qwen3-14B>
+
 ## ライセンス上の注意
 
 - CC BY-SA 4.0 の ShareAlike 条項により、本アプリの**単語データ

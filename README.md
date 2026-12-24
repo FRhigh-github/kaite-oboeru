@@ -19,7 +19,9 @@ iPhone の Safari で開き、共有ボタンから「ホーム画面に追加�
   打てるまで次へ進まない（設定で切れる）
 - **判定の最終権限はユーザー** — 「惜しい」は自己申告で決めさせ、
   「合っているのにバツ」を構造的に回避する
-- **外部 API も LLM も使わない** — オープンデータのみ。データ生成コストは 0
+- **意味でも判定する** — 登録に無い言い方でも、自作の小さなモデルが意味の近さで
+  正解を拾う。計算は端末の中だけで行い、解答を外へ送らない
+- **外部 API を使わない** — 単語データはオープンデータから作る
 
 ## クイックスタート
 
@@ -63,7 +65,8 @@ pipeline/
   test_normalizer.py         判定エンジンのテスト
   test_scheduler.py          スケジューラのテスト
 app/vocab-core/              UI 非依存の TypeScript ロジック層
-  src/normalizer.ts          判定エンジン
+  src/normalizer.ts          判定エンジン（字面）
+  src/meaning.ts             判定エンジン（意味）
   src/scheduler.ts           FSRS + 重み付き抽選
   src/session.ts             次に出す語と間隔のルール
   src/rng.ts                 決定的乱数 (SplitMix64)
@@ -74,6 +77,7 @@ app/pwa/                     アプリ本体 (PWA)
   src/study.ts               出題画面
   src/kana-keyboard.ts       ひらがな専用キーボード
   src/storage.ts             IndexedDB 永続化
+ml/                          意味の判定モデルの学習と書き出し。judge.py が参照実装
 app/VocabKit/                Swift 版（macOS が無いため未使用）
 data/       手で編集する補正データ（git 管理する）
 sources/    ダウンロードした元データ（再配布しない）
